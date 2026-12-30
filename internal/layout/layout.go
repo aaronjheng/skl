@@ -20,7 +20,7 @@ type Layout struct {
 	LockFile string
 	// CanonicalDir is where skill copies are stored (~/.agents/skills).
 	CanonicalDir string
-	// AgentDir is the Claude Code global skills directory
+	// AgentDir is the agent skills directory
 	// ($CLAUDE_CONFIG_DIR/skills or ~/.claude/skills).
 	AgentDir string
 }

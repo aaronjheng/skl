@@ -1,7 +1,6 @@
 # skl
 
-A package-manager-style CLI for [Claude Code](https://claude.com/claude-code)
-agent skills, in Go. Skills are declared in a manifest (`skills.yaml`),
+A package-manager-style CLI for agent skills, in Go. Skills are declared in a manifest (`skills.yaml`),
 installed globally, and pinned in a lock file (`skills.lock`) for
 reproducibility.
 
@@ -41,7 +40,7 @@ Available Commands:
 
 ### Layout
 
-Skills install once, globally, and Claude Code links to them:
+Skills install once, globally:
 
 ```text
 ~/.agents/skills/<name>      canonical copy

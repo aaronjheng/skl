@@ -501,8 +501,7 @@ func taskDone(dirs layout.Layout, item task) bool {
 	return err == nil
 }
 
-// Place copies a selected skill into the canonical directory, links it for
-// Claude Code, and records the lock entry.
+// Place copies a selected skill into the canonical directory, links it, and records the lock entry.
 func Place(
 	dirs layout.Layout,
 	lock *lockfile.Lock,

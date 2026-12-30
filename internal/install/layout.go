@@ -14,7 +14,7 @@ func SkillDir(layout layout.Layout, name string) string {
 	return filepath.Join(layout.CanonicalDir, name)
 }
 
-// LinkPath returns the Claude Code link path of an installed skill.
+// LinkPath returns the link path of an installed skill.
 func LinkPath(layout layout.Layout, name string) string {
 	return filepath.Join(layout.AgentDir, name)
 }
@@ -91,8 +91,8 @@ func relativeTarget(layout layout.Layout, canonical string) (string, error) {
 	return rel, nil
 }
 
-// RemoveSkill deletes the canonical copy and the Claude Code link of a
-// skill. It reports whether anything was removed.
+// RemoveSkill deletes the canonical copy and the link of a skill.
+// It reports whether anything was removed.
 func RemoveSkill(layout layout.Layout, name string) (bool, error) {
 	removed := false
 

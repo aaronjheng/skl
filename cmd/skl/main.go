@@ -1,5 +1,4 @@
-// Command skl manages Claude Code agent skills with a manifest and lock
-// file.
+// Command skl manages agent skills with a manifest and lock file.
 package main
 
 import (

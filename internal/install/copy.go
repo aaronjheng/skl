@@ -1,5 +1,5 @@
 // Package install places skills on disk: a canonical copy under
-// .agents/skills plus a Claude Code link under .claude/skills.
+// .agents/skills plus a link under .claude/skills.
 package install
 
 import (

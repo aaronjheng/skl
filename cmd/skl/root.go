@@ -18,7 +18,7 @@ var (
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:                "skl",
-		Short:              "Manage Claude Code agent skills with a manifest and lock file",
+		Short:              "Manage agent skills with a manifest and lock file",
 		SilenceUsage:       true,
 		SilenceErrors:      true,
 		DisableSuggestions: true,
