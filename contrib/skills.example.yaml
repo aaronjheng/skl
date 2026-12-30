@@ -1,0 +1,33 @@
+# skl manifest example.
+#
+# Location: ~/.agents/skills.yaml. The resolved lock lives next to it
+# as ~/.agents/skills.lock.
+#
+# Each key is the installed skill name; the folder under ~/.agents/skills is
+# the sanitized (lowercase, [a-z0-9-]) form of the key.
+
+skills:
+  # GitHub shorthand with a pinned branch.
+  web-design-guidelines:
+    source: vercel-labs/agent-skills
+    ref: main
+    skill: web-design-guidelines # source-side skill name, when it differs from the key
+
+  # Pinned semver tag.
+  commit-verification:
+    source: vercel-labs/agent-skills
+    ref: v1.2.0
+
+  # Repo subdirectory: only that subtree is scanned for skills.
+  PR-labeling:
+    source: vercel-labs/agent-skills
+    subpath: skills
+
+  # Any git URL, including SSH.
+  my-skill:
+    source: git@github.com:acme/skills.git
+    ref: main
+
+  # Local directory (absolute path recommended in the global manifest).
+  local-skill:
+    source: /Users/me/src/my-skills/local-skill

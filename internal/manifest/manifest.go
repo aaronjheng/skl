@@ -1,0 +1,352 @@
+// Package manifest reads and writes the skills.yaml file that declares which
+// skills a scope installs.
+package manifest
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/aaronjheng/skl/internal/atomicfile"
+)
+
+// CurrentVersion is the manifest schema version written by this CLI.
+const CurrentVersion = 1
+
+// FileName is the manifest file name.
+const FileName = "skills.yaml"
+
+var (
+	errNameCollision  = errors.New("skill names collide after sanitization")
+	errUnsupportedVer = errors.New("unsupported manifest version")
+	errEmptyEntry     = errors.New("empty skill entry")
+	errSourceRequired = errors.New("skill source is required")
+	errEncodeYAML     = errors.New("encode manifest")
+)
+
+// SkillEntry declares one installed skill.
+type SkillEntry struct {
+	// Source is the resolved full URL or path of the skill source.
+	Source string `yaml:"source"`
+	// Skills lists multiple skill names when one source installs several
+	// skills at once. Empty for a single-skill entry.
+	Skills []string `yaml:"skills,omitempty"`
+	// Ref optionally pins a branch, tag, or commit.
+	Ref string `yaml:"ref,omitempty"`
+	// Skill optionally names the source-side skill when it differs from the
+	// installed name.
+	Skill string `yaml:"skill,omitempty"`
+	// Subpath optionally restricts discovery to a subdirectory.
+	Subpath string `yaml:"subpath,omitempty"`
+}
+
+// Manifest is the parsed skills.yaml.
+type Manifest struct {
+	Version int
+	Skills  map[string]*SkillEntry
+
+	path string
+}
+
+// Load reads the manifest at path. A missing file yields an empty manifest
+// with IsNew reporting true.
+func Load(path string) (*Manifest, error) {
+	man := &Manifest{Skills: map[string]*SkillEntry{}, path: path}
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return man, nil
+		}
+
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	err = yaml.Unmarshal(content, man)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+
+	if man.Skills == nil {
+		man.Skills = map[string]*SkillEntry{}
+	}
+
+	// Expand multi-skill entries into individual skill entries so the rest of
+	// the CLI sees one entry per skill name. Entry keys on disk are source
+	// names (e.g. dingtalk-workspace-cli), not skill names.
+	expanded := make(map[string]*SkillEntry, len(man.Skills))
+	for key, entry := range man.Skills {
+		if len(entry.Skills) > 0 {
+			for _, skillName := range entry.Skills {
+				expanded[skillName] = &SkillEntry{
+					Source:  entry.Source,
+					Ref:     entry.Ref,
+					Skill:   entry.Skill,
+					Subpath: entry.Subpath,
+				}
+			}
+		} else {
+			expanded[key] = entry
+		}
+	}
+
+	man.Skills = expanded
+
+	err = man.Validate()
+	if err != nil {
+		return nil, fmt.Errorf("validate %s: %w", path, err)
+	}
+
+	return man, nil
+}
+
+// Validate checks version and entry constraints.
+func (man *Manifest) Validate() error {
+	if man.Version != 0 && man.Version != CurrentVersion {
+		return fmt.Errorf("%w: %d (want %d)", errUnsupportedVer, man.Version, CurrentVersion)
+	}
+
+	for name, entry := range man.Skills {
+		if entry == nil {
+			return fmt.Errorf("skill %q: %w", name, errEmptyEntry)
+		}
+
+		if strings.TrimSpace(entry.Source) == "" {
+			return fmt.Errorf("skill %q: %w", name, errSourceRequired)
+		}
+	}
+
+	err := checkCollisions(man.Skills)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func checkCollisions(skills map[string]*SkillEntry) error {
+	folders := map[string]string{}
+
+	names := make([]string, 0, len(skills))
+	for name := range skills {
+		names = append(names, name)
+	}
+
+	slices.Sort(names)
+
+	for _, name := range names {
+		folder := SanitizeName(name)
+
+		first, ok := folders[folder]
+		if ok {
+			return fmt.Errorf("%w: %q and %q both map to %q", errNameCollision, first, name, folder)
+		}
+
+		folders[folder] = name
+	}
+
+	return nil
+}
+
+// Names returns sorted skill names.
+func (man *Manifest) Names() []string {
+	names := make([]string, 0, len(man.Skills))
+	for name := range man.Skills {
+		names = append(names, name)
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+// Save writes the manifest atomically with sorted keys and a trailing newline.
+func (man *Manifest) Save() error {
+	if man.Version == 0 {
+		man.Version = CurrentVersion
+	}
+
+	err := checkCollisions(man.Skills)
+	if err != nil {
+		return err
+	}
+
+	content, err := encodeYAML(man)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errEncodeYAML, err)
+	}
+
+	err = atomicfile.Write(man.path, content)
+	if err != nil {
+		return fmt.Errorf("write manifest: %w", err)
+	}
+
+	return nil
+}
+
+// encodeYAML renders v as YAML (v4 defaults: two-space indentation).
+func encodeYAML(v any) ([]byte, error) {
+	content, err := yaml.Dump(v)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errEncodeYAML, err)
+	}
+
+	return content, nil
+}
+
+// Path returns the manifest file path.
+func (man *Manifest) Path() string { return man.path }
+
+// IsNew reports whether the manifest was loaded from a missing file.
+func (man *Manifest) IsNew() bool {
+	_, err := os.Stat(man.path)
+
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// MarshalYAML renders a deterministic document: sorted skill keys, stable
+// field order, no timestamps. Skills from the same source are grouped into a
+// single entry whose key is the source name (e.g. dingtalk-workspace-cli),
+// with the individual skill names listed under skills: so the source line
+// isn't repeated.
+func (man *Manifest) MarshalYAML() (any, error) {
+	root := &yaml.Node{Kind: yaml.MappingNode}
+
+	appendInt(root, "version", CurrentVersion)
+
+	groups := groupBySource(man)
+
+	skills := &yaml.Node{Kind: yaml.MappingNode}
+
+	for _, source := range sortedMapKeys(groups) {
+		names := groups[source]
+		sort.Strings(names)
+
+		writeSourceGroup(skills, source, names, man.Skills)
+	}
+
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: "skills"}, skills)
+
+	return root, nil
+}
+
+// groupBySource groups skill names by their source entry.
+func groupBySource(man *Manifest) map[string][]string {
+	groups := make(map[string][]string)
+
+	for _, name := range man.Names() {
+		entry := man.Skills[name]
+		groups[entry.Source] = append(groups[entry.Source], name)
+	}
+
+	return groups
+}
+
+// writeSourceGroup writes one entry per source: key is the full source ref
+// (owner/repo), and skills lists every skill installed from that source.
+func writeSourceGroup(skills *yaml.Node, source string, names []string, all map[string]*SkillEntry) {
+	sort.Strings(names)
+
+	entry := all[names[0]]
+
+	writeMergedEntry(skills, sourceRef(source), source, names, entry)
+}
+
+// writeMergedEntry writes one entry whose key is the source ref and whose
+// skills list holds all the skill names that share one source.
+func writeMergedEntry(skills *yaml.Node, key, source string, names []string, entry *SkillEntry) {
+	entryNode := &yaml.Node{Kind: yaml.MappingNode}
+
+	appendString(entryNode, "source", source)
+
+	skillsList := &yaml.Node{Kind: yaml.SequenceNode}
+	for _, n := range names {
+		skillsList.Content = append(skillsList.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: n})
+	}
+
+	entryNode.Content = append(entryNode.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: "skills"}, skillsList)
+
+	if entry.Ref != "" {
+		appendString(entryNode, "ref", entry.Ref)
+	}
+
+	if entry.Skill != "" {
+		appendString(entryNode, "skill", entry.Skill)
+	}
+
+	if entry.Subpath != "" {
+		appendString(entryNode, "subpath", entry.Subpath)
+	}
+
+	skills.Content = append(skills.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: key}, entryNode)
+}
+
+// sourceRef derives a source-ref entry key from a resolved source: it strips
+// the scheme and .git suffix so https://github.com/o/r.git becomes o/r.
+func sourceRef(source string) string {
+	cleaned := strings.TrimSuffix(source, ".git")
+
+	prefixes := []string{
+		"https://github.com/",
+		"https://gitlab.com/",
+		"git@github.com:",
+		"git@gitlab.com:",
+	}
+	for _, prefix := range prefixes {
+		if stripped, ok := strings.CutPrefix(cleaned, prefix); ok {
+			return stripped
+		}
+	}
+
+	return cleaned
+}
+
+// sortedMapKeys returns the sorted keys of a map[string][]string.
+func sortedMapKeys(m map[string][]string) []string {
+	keys := make([]string, 0, len(m))
+
+	for k := range m {
+		keys = append(keys, k)
+	}
+
+	sort.Strings(keys)
+
+	return keys
+}
+
+func appendString(parent *yaml.Node, key, value string) {
+	parent.Content = append(parent.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Value: value, Style: yaml.DoubleQuotedStyle},
+	)
+}
+
+func appendInt(parent *yaml.Node, key string, value int) {
+	parent.Content = append(parent.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(value)},
+	)
+}
+
+var namePattern = regexp.MustCompile(`[^a-z0-9-]+`)
+
+// SanitizeName normalizes a skill name into a safe folder name: lowercase,
+// invalid characters collapsed to '-', trimmed separators. The result may be
+// empty when the input holds no usable characters.
+func SanitizeName(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	cleaned := namePattern.ReplaceAllString(lower, "-")
+
+	return strings.Trim(cleaned, "-")
+}
