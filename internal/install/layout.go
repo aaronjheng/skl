@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"github.com/aaronjheng/skl/internal/atomicfile"
 	"github.com/aaronjheng/skl/internal/layout"
 )
+
+var errNotSymlink = errors.New("path exists and is not a symlink")
 
 // SkillDir returns the canonical directory of an installed skill.
 func SkillDir(layout layout.Layout, name string) string {
@@ -24,6 +27,19 @@ func IsInstalled(layout layout.Layout, name string) bool {
 	info, err := os.Stat(SkillDir(layout, name))
 
 	return err == nil && info.IsDir()
+}
+
+// LinkOK reports whether the agent link exists, is a symlink, and points at
+// the canonical copy of the skill.
+func LinkOK(layout layout.Layout, name string) bool {
+	want, err := relativeTarget(layout, SkillDir(layout, name))
+	if err != nil {
+		return false
+	}
+
+	target, err := os.Readlink(LinkPath(layout, name))
+
+	return err == nil && target == want
 }
 
 // EnsureLink points <agentDir>/<name> at the canonical copy, creating or
@@ -49,14 +65,18 @@ func EnsureLink(layout layout.Layout, name string) (bool, error) {
 	if lerr == nil {
 		replaced = true
 
-		if existing.Mode()&os.ModeSymlink != 0 {
-			current, rerr := os.Readlink(link)
-			if rerr == nil && current == target {
-				return false, nil // already correct
-			}
+		if existing.Mode()&os.ModeSymlink == 0 {
+			// Never delete a real directory or file that skl did not
+			// create; it may not be ours to remove.
+			return false, fmt.Errorf("%w: %s", errNotSymlink, link)
 		}
 
-		rmerr := os.RemoveAll(link)
+		current, rerr := os.Readlink(link)
+		if rerr == nil && current == target {
+			return false, nil // already correct
+		}
+
+		rmerr := os.Remove(link)
 		if rmerr != nil {
 			return false, fmt.Errorf("replace %s: %w", link, rmerr)
 		}
@@ -91,8 +111,9 @@ func relativeTarget(layout layout.Layout, canonical string) (string, error) {
 	return rel, nil
 }
 
-// RemoveSkill deletes the canonical copy and the link of a skill.
-// It reports whether anything was removed.
+// RemoveSkill deletes the canonical copy and the link of a skill. It fails
+// rather than delete a real directory or file sitting at the link path; it
+// may not belong to skl. It reports whether anything was removed.
 func RemoveSkill(layout layout.Layout, name string) (bool, error) {
 	removed := false
 
@@ -108,6 +129,11 @@ func RemoveSkill(layout layout.Layout, name string) (bool, error) {
 
 	_, lerr := os.Lstat(LinkPath(layout, name))
 	if lerr == nil {
+		info, serr := os.Lstat(LinkPath(layout, name))
+		if serr == nil && info.Mode()&os.ModeSymlink == 0 {
+			return removed, fmt.Errorf("%w: %s", errNotSymlink, LinkPath(layout, name))
+		}
+
 		rerr := os.Remove(LinkPath(layout, name))
 		if rerr != nil {
 			return false, fmt.Errorf("remove %s: %w", LinkPath(layout, name), rerr)

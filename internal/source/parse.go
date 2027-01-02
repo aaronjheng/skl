@@ -114,6 +114,13 @@ var commitSha = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // IsCommitSha reports whether ref is a full 40-hex commit SHA.
 func IsCommitSha(ref string) bool { return commitSha.MatchString(ref) }
 
+// IsGitType reports whether the source is cloned and pinned to a commit
+// (git, GitHub or GitLab), as opposed to a local path or a downloaded
+// artifact.
+func IsGitType(srcType Type) bool {
+	return srcType == TypeGit || srcType == TypeGitHub || srcType == TypeGitLab
+}
+
 type webURL struct {
 	origin   string
 	host     string
@@ -231,7 +238,7 @@ func acceptsFragment(input string) bool {
 	return slash > 0 && slash < len(input)-1 && !strings.Contains(input[slash+1:], "/")
 }
 
-var gitLikePrefix = regexp.MustCompile(`^(?:github:|gitlab:|git@|ssh://|https?://.+\.git(?:$|[/?]))`)
+var gitLikePrefix = regexp.MustCompile(`^(?:github:|gitlab:|git@|ssh://|git://|file://|https?://.+\.git(?:$|[/?]))`)
 
 var (
 	githubWebPath = regexp.MustCompile(`^/[^/]+/[^/]+(?:\.git)?(?:/tree/[^/]+(?:/.*)?)?/?$`)
@@ -379,6 +386,12 @@ func parseRemote(input, fragmentRef, fragmentSkill string) (Parsed, bool, error)
 		return parsed, true, err
 	}
 
+	if genericArchiveRe.MatchString(input) || rawSkillRe.MatchString(input) {
+		parsed, err := buildParsed(TypeDownload, input, fragmentRef, "", fragmentSkill)
+
+		return parsed, true, err
+	}
+
 	if parsed, ok := parseSSHTree(input, fragmentSkill); ok {
 		return parsed, true, nil
 	}
@@ -487,6 +500,13 @@ var hostedArtifactRe = regexp.MustCompile(
 	`^https?://(?:raw\.githubusercontent\.com|codeload\.github\.com|objects\.githubusercontent\.com)/` +
 		`|^https?://(?:www\.)?github\.com/[^/]+/[^/]+/(?:archive/|raw/|releases/(?:download/|latest/download/))` +
 		`|^https?://(?:www\.)?gitlab\.com/.+/-/(?:archive|raw)/`)
+
+// genericArchiveRe matches archive URLs served by arbitrary hosts; those are
+// downloaded and unpacked instead of cloned.
+var genericArchiveRe = regexp.MustCompile(`(?i)\.(?:zip|tar\.gz|tgz|tar)(?:\?.*)?$`)
+
+// rawSkillRe matches a raw SKILL.md file served by any host.
+var rawSkillRe = regexp.MustCompile(`(?i)(?:^|/)SKILL\.md(?:\?.*)?$`)
 
 var sshTreeRe = regexp.MustCompile(`^git@([^:]+):([^/]+)/([^/]+?)(?:\.git)?/tree/([^/].*)$`)
 

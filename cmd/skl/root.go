@@ -5,7 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/aaronjheng/skl/internal/engine"
+	"github.com/aaronjheng/skl/internal/layout"
+	"github.com/aaronjheng/skl/internal/manifest"
 	"github.com/aaronjheng/skl/internal/ui"
 )
 
@@ -78,9 +79,15 @@ func newVersionCmd() *cobra.Command {
 
 // skillCompleter offers manifest skill names as shell completions for the
 // positional arguments of remove/install/update. It tolerates a missing or
-// unreadable manifest by completing nothing.
+// unreadable manifest by completing nothing; the lock is not read, so
+// completion stays fast even with a large manifest.
 func skillCompleter(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	_, man, _, err := engine.Load()
+	dirs, err := layout.Resolve()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	man, err := manifest.Load(dirs.ManifestFile)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}

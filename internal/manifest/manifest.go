@@ -25,6 +25,7 @@ const FileName = "skills.yaml"
 
 var (
 	errNameCollision  = errors.New("skill names collide after sanitization")
+	errEmptyName      = errors.New("skill name has no usable characters")
 	errUnsupportedVer = errors.New("unsupported manifest version")
 	errEmptyEntry     = errors.New("empty skill entry")
 	errSourceRequired = errors.New("skill source is required")
@@ -116,6 +117,10 @@ func (man *Manifest) Validate() error {
 	for name, entry := range man.Skills {
 		if entry == nil {
 			return fmt.Errorf("skill %q: %w", name, errEmptyEntry)
+		}
+
+		if SanitizeName(name) == "" {
+			return fmt.Errorf("skill %q: %w", name, errEmptyName)
 		}
 
 		if strings.TrimSpace(entry.Source) == "" {
@@ -225,11 +230,14 @@ func (man *Manifest) MarshalYAML() (any, error) {
 
 	skills := &yaml.Node{Kind: yaml.MappingNode}
 
-	for _, source := range sortedMapKeys(groups) {
-		names := groups[source]
-		sort.Strings(names)
+	used := make(map[string]int, len(groups))
 
-		writeSourceGroup(skills, source, names, man.Skills)
+	for _, group := range orderedGroups(groups) {
+		entryKey := uniqueEntryKey(group.base, used)
+
+		entry := man.Skills[group.names[0]]
+
+		writeMergedEntry(skills, entryKey, group.key.source, group.names, entry)
 	}
 
 	root.Content = append(root.Content,
@@ -238,26 +246,78 @@ func (man *Manifest) MarshalYAML() (any, error) {
 	return root, nil
 }
 
-// groupBySource groups skill names by their source entry.
-func groupBySource(man *Manifest) map[string][]string {
-	groups := make(map[string][]string)
+// groupKey identifies a set of skills that share one source line in the
+// manifest: entries with the same source but different ref, skill filter or
+// subpath must stay in separate groups or their fields would be silently
+// dropped when the manifest is written.
+type groupKey struct {
+	source, ref, skill, subpath string
+}
+
+// groupBySource groups skill names by their full source entry.
+func groupBySource(man *Manifest) map[groupKey][]string {
+	groups := make(map[groupKey][]string)
 
 	for _, name := range man.Names() {
 		entry := man.Skills[name]
-		groups[entry.Source] = append(groups[entry.Source], name)
+		key := groupKey{entry.Source, entry.Ref, entry.Skill, entry.Subpath}
+		groups[key] = append(groups[key], name)
 	}
 
 	return groups
 }
 
-// writeSourceGroup writes one entry per source: key is the full source ref
-// (owner/repo), and skills lists every skill installed from that source.
-func writeSourceGroup(skills *yaml.Node, source string, names []string, all map[string]*SkillEntry) {
-	sort.Strings(names)
+// orderedGroups flattens the groups into a deterministic order: by source
+// ref key, then ref, skill and subpath.
+func orderedGroups(groups map[groupKey][]string) []namedGroup {
+	ordered := make([]namedGroup, 0, len(groups))
 
-	entry := all[names[0]]
+	for key, names := range groups {
+		sort.Strings(names)
+		ordered = append(ordered, namedGroup{key: key, names: names, base: sourceRef(key.source)})
+	}
 
-	writeMergedEntry(skills, sourceRef(source), source, names, entry)
+	sort.Slice(ordered, func(i, j int) bool {
+		left, right := ordered[i], ordered[j]
+
+		if left.base != right.base {
+			return left.base < right.base
+		}
+
+		if left.key.ref != right.key.ref {
+			return left.key.ref < right.key.ref
+		}
+
+		if left.key.skill != right.key.skill {
+			return left.key.skill < right.key.skill
+		}
+
+		return left.key.subpath < right.key.subpath
+	})
+
+	return ordered
+}
+
+type namedGroup struct {
+	key   groupKey
+	names []string
+	base  string
+}
+
+// uniqueEntryKey derives a manifest key for one source group that does not
+// collide with any other group in this save.
+func uniqueEntryKey(base string, used map[string]int) string {
+	entryKey := base
+
+	for used[entryKey] > 0 {
+		used[base]++
+
+		entryKey = base + "#" + strconv.Itoa(used[base])
+	}
+
+	used[entryKey] = 1
+
+	return entryKey
 }
 
 // writeMergedEntry writes one entry whose key is the source ref and whose
@@ -310,19 +370,6 @@ func sourceRef(source string) string {
 	}
 
 	return cleaned
-}
-
-// sortedMapKeys returns the sorted keys of a map[string][]string.
-func sortedMapKeys(m map[string][]string) []string {
-	keys := make([]string, 0, len(m))
-
-	for k := range m {
-		keys = append(keys, k)
-	}
-
-	sort.Strings(keys)
-
-	return keys
 }
 
 func appendString(parent *yaml.Node, key, value string) {

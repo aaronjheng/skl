@@ -13,6 +13,9 @@ lint-with-fix:
 test:
     go test ./...
 
+e2e:
+    go test ./test/e2e/
+
 build:
     go build -o skl ./cmd/skl/
 

@@ -156,6 +156,10 @@ func diskStatus(dirs layout.Layout, folder, hash string) status {
 		return statusDrift
 	}
 
+	if !install.LinkOK(dirs, folder) {
+		return statusDrift
+	}
+
 	return statusOK
 }
 
@@ -206,7 +210,7 @@ func newCheckCmd() *cobra.Command {
 	return cmd
 }
 
-func printSummary(summary engine.Summary) {
+func printSummary(summary engine.Summary, dryRun bool) {
 	var parts []string
 
 	if summary.Added > 0 {
@@ -226,7 +230,11 @@ func printSummary(summary engine.Summary) {
 	}
 
 	for _, name := range summary.Pruned {
-		ui.Warnf("pruned %s (not in the manifest)", name)
+		if dryRun {
+			ui.Warnf("would prune %s (not in the manifest)", name)
+		} else {
+			ui.Warnf("pruned %s (not in the manifest)", name)
+		}
 	}
 
 	if len(parts) == 0 {

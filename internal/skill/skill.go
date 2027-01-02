@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/aaronjheng/skl/internal/ui"
 )
 
 // ErrNotFound reports that no SKILL.md exists in a directory.
@@ -112,7 +114,7 @@ func walkSkills(base string) ([]*Skill, error) {
 
 		found, parseErr := Parse(path)
 		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: %v\n", parseErr)
+			ui.Warnf("%v", parseErr)
 
 			return nil
 		}

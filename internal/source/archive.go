@@ -218,6 +218,27 @@ func (e *extractor) readMember(reader io.Reader) ([]byte, error) {
 	return content, nil
 }
 
+// rawSkillFileName is the file name written for hosted raw SKILL.md URLs.
+const rawSkillFileName = "SKILL.md"
+
+// rawSkillFileMode is the file mode for written raw SKILL.md files.
+const rawSkillFileMode = 0o600
+
+// writeRawSkill stores a hosted raw SKILL.md verbatim in dir.
+func writeRawSkill(reader io.Reader, contentLength int64, dir string) error {
+	body, err := readBounded(reader, contentLength)
+	if err != nil {
+		return err
+	}
+
+	err = os.WriteFile(filepath.Join(dir, rawSkillFileName), body, rawSkillFileMode)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", rawSkillFileName, err)
+	}
+
+	return nil
+}
+
 // readBounded reads at most maxArchiveBytes from reader; pass contentLength as
 // a cheap pre-check when known (-1 for unknown).
 func readBounded(reader io.Reader, contentLength int64) ([]byte, error) {

@@ -48,6 +48,12 @@ func Prepare(ctx context.Context, parsed Parsed) (string, func(), error) {
 	}
 }
 
+// httpClient is used for hosted-artifact downloads. It carries an explicit
+// timeout so a stalled server fails instead of hanging forever.
+//
+//nolint:gochecknoglobals // one shared client reuses keep-alive connections
+var httpClient = &http.Client{Timeout: gitTimeout}
+
 func prepareLocal(parsed Parsed) (string, func(), error) {
 	info, err := os.Stat(parsed.URL)
 	if err != nil {
@@ -223,7 +229,7 @@ func downloadAndExtract(ctx context.Context, parsed Parsed, dir string) error {
 		return fmt.Errorf("build request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", parsed.URL, err)
 	}
@@ -240,6 +246,8 @@ func downloadAndExtract(ctx context.Context, parsed Parsed, dir string) error {
 		err = extractZip(resp.Body, resp.ContentLength, dir)
 	case "tar":
 		err = extractTar(resp.Body, dir)
+	case "raw":
+		err = writeRawSkill(resp.Body, resp.ContentLength, dir)
 	default:
 		err = fmt.Errorf("%w: %s", errArchiveFmt, parsed.URL)
 	}
@@ -265,6 +273,8 @@ func archiveFormat(rawURL, contentType string) string {
 	case strings.HasSuffix(archivePath, ".tar.gz"), strings.HasSuffix(archivePath, ".tgz"),
 		strings.HasSuffix(archivePath, ".tar"):
 		return "tar"
+	case strings.HasSuffix(archivePath, ".md"), strings.Contains(strings.ToLower(contentType), "markdown"):
+		return "raw"
 	case strings.Contains(contentType, "zip"):
 		return "zip"
 	case strings.Contains(contentType, "gzip"), strings.Contains(contentType, "tar"):

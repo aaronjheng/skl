@@ -39,10 +39,6 @@ are pruned from the lock and disk.`,
 				return fmt.Errorf("load: %w", err)
 			}
 
-			if len(man.Skills) == 0 {
-				return fmt.Errorf("%w (%s)", errNoSkillsManifest, dirs.ManifestFile)
-			}
-
 			summary, err := engine.Install(cmd.Context(), dirs, man, lock, engine.Options{
 				Frozen: frozen,
 				DryRun: dryRun,
@@ -52,7 +48,7 @@ are pruned from the lock and disk.`,
 				return fmt.Errorf("install: %w", err)
 			}
 
-			printSummary(summary)
+			printSummary(summary, dryRun)
 
 			if !dryRun {
 				serr := lock.Save()
@@ -99,7 +95,7 @@ func newUpdateCmd() *cobra.Command {
 				return fmt.Errorf("update: %w", err)
 			}
 
-			printSummary(summary)
+			printSummary(summary, dryRun)
 
 			if !dryRun {
 				serr := lock.Save()

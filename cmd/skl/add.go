@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"sort"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -186,7 +184,7 @@ func planSource(
 // the manifest is self-contained and portable.
 func buildEntry(fetched engine.Fetched, ref string, _ addOptions) *manifest.SkillEntry {
 	entry := &manifest.SkillEntry{Source: fetched.Parsed.URL}
-	gitLike := isGitType(fetched.Parsed.Type)
+	gitLike := source.IsGitType(fetched.Parsed.Type)
 
 	if ref != "" && gitLike {
 		entry.Ref = ref
@@ -254,6 +252,10 @@ func installPlans(
 	opts addOptions,
 	existing []string,
 ) error {
+	if opts.dryRun {
+		return dryRunPlans(ctx, dirs, lock, man, plans, opts, existing)
+	}
+
 	for _, plan := range plans {
 		changed, _, replacedLink, err := engine.Place(dirs, lock, plan.name, plan.entry,
 			plan.parsed, plan.dir, plan.commit, plan.selected)
@@ -287,8 +289,37 @@ func installPlans(
 			return fmt.Errorf("install: %w", err)
 		}
 
-		printSummary(summary)
+		printSummary(summary, opts.dryRun)
 	}
+
+	return nil
+}
+
+// dryRunPlans reports what add would do without touching the disk, the
+// manifest, or the lock.
+func dryRunPlans(
+	ctx context.Context,
+	dirs layout.Layout,
+	lock *lockfile.Lock,
+	man *manifest.Manifest,
+	plans []addPlan,
+	_ addOptions,
+	existing []string,
+) error {
+	for _, plan := range plans {
+		ui.Printf("would add %s (%s)", ui.Cyan(plan.name), addLabel(plan))
+	}
+
+	if len(existing) == 0 {
+		return nil
+	}
+
+	summary, err := engine.Install(ctx, dirs, man, lock, engine.Options{DryRun: true}, existing)
+	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+
+	printSummary(summary, true)
 
 	return nil
 }
@@ -321,11 +352,7 @@ func addLabel(plan addPlan) string {
 }
 
 func sameEntry(a, b *manifest.SkillEntry) bool {
-	return a.Source == b.Source && a.Ref == b.Ref && a.Subpath == b.Subpath
-}
-
-func isGitType(srcType source.Type) bool {
-	return srcType == source.TypeGit || srcType == source.TypeGitHub || srcType == source.TypeGitLab
+	return a.Source == b.Source && a.Ref == b.Ref && a.Subpath == b.Subpath && a.Skill == b.Skill
 }
 
 // selectForAdd expands the requested filters into concrete skills. An empty
@@ -352,9 +379,9 @@ func selectForAdd(skills []*skill.Skill, filters []string, parsedFilter string) 
 	seen := make(map[string]bool)
 
 	for _, filter := range wanted {
-		matches := matchSkills(skills, filter)
+		matches := engine.MatchSkills(skills, filter)
 		if len(matches) == 0 {
-			return nil, fmt.Errorf("%w: %q (found: %s)", errNoSkillMatches, filter, orNames(skills))
+			return nil, fmt.Errorf("%w: %q (found: %s)", errNoSkillMatches, filter, engine.OrNone(engine.Names(skills)))
 		}
 
 		for _, m := range matches {
@@ -368,36 +395,4 @@ func selectForAdd(skills []*skill.Skill, filters []string, parsedFilter string) 
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 
 	return out, nil
-}
-
-func matchSkills(skills []*skill.Skill, wanted string) []*skill.Skill {
-	var matches []*skill.Skill
-
-	isGlob := strings.ContainsAny(wanted, "*?[")
-
-	for _, cand := range skills {
-		if isGlob {
-			matched, err := path.Match(wanted, cand.Name)
-			if err == nil && matched {
-				matches = append(matches, cand)
-			}
-
-			continue
-		}
-
-		if cand.Name == wanted {
-			return []*skill.Skill{cand}
-		}
-	}
-
-	return matches
-}
-
-func orNames(skills []*skill.Skill) string {
-	names := engine.Names(skills)
-	if len(names) == 0 {
-		return "(none)"
-	}
-
-	return strings.Join(names, ", ")
 }
